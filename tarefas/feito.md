@@ -12,6 +12,15 @@
 - 2026-11-05: Lotes 35 e 36 (banco descartável `rp-descartavel-l36`; incidente do `MAKEFLAGS=-k` sem escrita).
 - 2026-11-13: Lote 37. 2026-11-14: Lotes 38 (ARQ-09 aplicado na `main`) e 39.
 
+## Avulso de 2026-12-23: DOC-11 collection Postman e DEP-03 audit do frontend
+- DOC-11: descrições da `postman/collection.json` resumidas ao estado atual (`info.description` 19,8 KB → 1,4 KB), nome "RotaPerfumes API"; estrutura (requests, scripts, variáveis) idêntica.
+- DEP-03: `npm audit fix` sem `--force` zerou o audit (incluía 2 críticas novas: vite, cross-spawn); `tsc`, lint, vitest (1935) e `next build` ok.
+
+## Avulso de 2026-12-23: ARQ-10 backend em 4 APIs + compose QA
+- `cmd/{catalogo,comercial,autenticacao,vendas}` sobre o mesmo `bootstrap` (rotas por `BasesDoServico`, dashboard em vendas; imagens/cache só no catálogo; jobs uma vez cada). `cmd/server` (monólito) mantido.
+- `deploy/docker-compose.qa.yml` + `deploy/Caddyfile.qa` (Caddy = saída única, `caddy validate` OK); `Dockerfile` com `ARG API`, `Dockerfile.caddy` com `ARG CADDYFILE`; `mariadb-docker.sh` cria `rotaperfumes_app` em .11-.13.
+- Testes ARQ-10 (dono único por rota, 404 cruzado, Caddyfile/compose/contas). `go test` da API, `shared/tests/deploy` e `shared/tests/config` rc=0; imagem `API=catalogo` buildada.
+
 ## Avulso de 2026-11-20: CHORE-20 SQL, docs e nomes de testes consolidados
 - SQL: `sql/schema.sql` (tudo na versão atual) + `sql/migracao.sql` (idempotente, `make db-migrar`, único no `Migracoes`; recusa base anterior a 2026-10-31 e `created_at` NULL); seeds `sql/seed_*.sql`; saíram os 46 DDL/alter/revert, o `ordem-ddl.txt` e os ~40 `db-fix/db-revert`. Equivalência provada (schema = base antiga + migração, 2ª execução sem efeito); `db-migrar` 2x no CasaOS.
 - Docs: 12 roteiros por lote → 6 por tipo (`docs/roteiro-teste-*.md`); `arquitetura-ddd`, `manual-base-de-dados`, `deploy-servidor`, `logs-verbose`, `Instal_SSL`, `arq-00` resumidos ao estado atual. Testes: 285 arquivos renomeados por característica (card no comentário); 2640 funções. `make test`, `test-integration`, `lint` e vitest (1935) rc=0.

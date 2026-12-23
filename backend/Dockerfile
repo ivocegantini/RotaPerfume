@@ -34,8 +34,11 @@ RUN cd rotaperfumes-api && go mod download
 COPY shared/ ./shared/
 COPY rotaperfumes-api/ ./rotaperfumes-api/
 
+# ARQ-10: API=server (monolito, padrao) ou catalogo|comercial|autenticacao|vendas
+# (deploy/docker-compose.qa.yml). O binario sempre sai como /app/server.
+ARG API=server
 RUN cd rotaperfumes-api && \
-    go build -trimpath -ldflags "-s -w" -o /out/server ./cmd/server
+    go build -trimpath -ldflags "-s -w" -o /out/server ./cmd/${API}
 
 # IMG-01: diretorio das imagens de produto (PRODUTO_IMAGENS_DIR). O volume
 # nomeado do compose herda dono e modo deste diretorio na primeira montagem.

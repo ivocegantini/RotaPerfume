@@ -44,6 +44,8 @@ pipeline {
         string(name: 'SITE_IP', defaultValue: '192.168.168.106', description: 'IP do servidor na LAN (tambem aceito pelo Caddy)')
         string(name: 'HTTPS_PORT', defaultValue: '8443', description: 'Porta HTTPS publicada pelo Caddy')
         string(name: 'TURNSTILE_SITE_KEY', defaultValue: '0x4AAAAAAFACjc-LtM9NWlvP', description: 'Site key PUBLICA do Cloudflare Turnstile (embutida no bundle do frontend)')
+        // ARQ-11: o 1o da lista e o padrao (pollSCM). docker-compose.yml = volta ao monolito.
+        choice(name: 'COMPOSE_ARQUIVO', choices: ['docker-compose.qa.yml', 'docker-compose.yml'], description: 'QA com as 4 APIs (ARQ-10) ou o monolito')
     }
 
     environment {
@@ -178,7 +180,7 @@ pipeline {
                             esac
                             [ -n "$GOOGLE_CLIENT_ID" ] || echo "AVISO: GOOGLE_CLIENT_ID vazio no api.env: login com Google desligado no frontend."
                             export GOOGLE_CLIENT_ID
-                            API_ENV_FILE=/dev/null docker compose -p "$COMPOSE_PROJECT_NAME" build --pull
+                            API_ENV_FILE=/dev/null docker compose -f "$COMPOSE_ARQUIVO" -p "$COMPOSE_PROJECT_NAME" build --pull
                         '''
                     }
                 }
@@ -288,7 +290,8 @@ pipeline {
                         DB_CA_SHA256=$(cat db-ca.sha256)
                         export DB_CA_SHA256
                         echo "CA do banco no deploy: sha256 $DB_CA_SHA256"
-                        docker compose -p "$COMPOSE_PROJECT_NAME" up -d --remove-orphans
+                        # ARQ-11: --remove-orphans troca o monolito pelas 4 APIs (e vice-versa).
+                        docker compose -f "$COMPOSE_ARQUIVO" -p "$COMPOSE_PROJECT_NAME" up -d --remove-orphans
                     '''
                 }
             }
@@ -315,20 +318,37 @@ pipeline {
                         -H "Host: smoke-tunnel.invalid" "$BASE$1"
                     }
 
+                    # ARQ-11: no QA, /api/health/<api> de cada uma das 4 APIs
+                    # (deploy/Caddyfile.qa); no monolito, so /api/health.
+                    case "$COMPOSE_ARQUIVO" in
+                      docker-compose.qa.yml)
+                        HEALTHS="/api/health/autenticacao /api/health/catalogo /api/health/comercial /api/health/vendas"
+                        SERVICOS="api-autenticacao api-catalogo api-comercial api-vendas frontend caddy" ;;
+                      docker-compose.yml)
+                        HEALTHS="/api/health"
+                        SERVICOS="api frontend caddy" ;;
+                      *) echo "COMPOSE_ARQUIVO invalido: $COMPOSE_ARQUIVO" >&2; exit 1 ;;
+                    esac
+
                     for i in $(seq 1 30); do
-                      api=$(check /api/health || true)
+                      ok=1; status=""
+                      for h in $HEALTHS; do
+                        c=$(check "$h" || true); status="$status $h=${c:-erro}"
+                        [ "$c" = "200" ] || ok=0
+                      done
                       front=$(check /login || true)
                       tun=$(tunnel /api/health || true)
-                      if [ "$api" = "200" ] && [ "$front" = "200" ] && [ "$tun" = "200" ]; then
-                        echo "Smoke test OK: /api/health=$api /login=$front tunnel=$tun"
+                      if [ "$ok" = "1" ] && [ "$front" = "200" ] && [ "$tun" = "200" ]; then
+                        echo "Smoke test OK:$status /login=$front tunnel=$tun"
                         exit 0
                       fi
-                      echo "Aguardando servicos (tentativa $i/30): /api/health=${api:-erro} /login=${front:-erro} tunnel=${tun:-erro}"
+                      echo "Aguardando servicos (tentativa $i/30):$status /login=${front:-erro} tunnel=${tun:-erro}"
                       sleep 3
                     done
 
                     echo "Smoke test FALHOU. Ultimos logs:" >&2
-                    cd deploy && API_ENV_FILE=/dev/null docker compose -p "$COMPOSE_PROJECT_NAME" logs --tail 40 api frontend caddy >&2 || true
+                    # shellcheck disable=SC2086
+                    cd deploy && API_ENV_FILE=/dev/null docker compose -f "$COMPOSE_ARQUIVO" -p "$COMPOSE_PROJECT_NAME" logs --tail 40 $SERVICOS >&2 || true
                     exit 1
                 '''
             }

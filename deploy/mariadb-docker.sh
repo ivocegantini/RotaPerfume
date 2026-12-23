@@ -26,7 +26,8 @@
 #      --read-only; root so local: MARIADB_ROOT_HOST=localhost). DEPLOY-11: a
 #      unit e a chain do firewall da antiga porta publicada, se sobraram, saem
 #   7. banco rotaperfumes e contas (todas ed25519 + REQUIRE SSL), convergidas:
-#        rotaperfumes_app   @ 172.30.42.10 (API)            -> so DML
+#        rotaperfumes_app   @ 172.30.42.10 (API / autenticacao) -> so DML
+#        rotaperfumes_app   @ 172.30.42.11-.13 (ARQ-10: catalogo, comercial, vendas)
 #        rotaperfumes_admin @ 172.30.42.20 (import/migracao) -> ALL em rotaperfumes
 #        rotaperfumes_backup @ 172.30.42.21 (BACKUP-01)      -> so SELECT
 #        rotaperfumes-admin @ 172.30.42.22 (DBA, DEPLOY-10)  -> ALL em rotaperfumes
@@ -343,6 +344,8 @@ conferir_dir_privado() { # opcao dir [existe]
 conferir_dir_privado --segredos-dir "$SEGREDOS_DIR"
 conferir_dir_privado --ca-dir "$CA_DIR"
 readonly IP_DB="$REDE_PREFIXO.2" IP_API="$REDE_PREFIXO.10" IP_ADMIN="$REDE_PREFIXO.20" IP_BACKUP="$REDE_PREFIXO.21" IP_DBA="$REDE_PREFIXO.22"
+# ARQ-10: as 4 APIs do deploy/docker-compose.qa.yml (autenticacao usa o .10).
+readonly IP_APIS=("$IP_API" "$REDE_PREFIXO.11" "$REDE_PREFIXO.12" "$REDE_PREFIXO.13")
 readonly DBA_DIR="$SEGREDOS_DIR/dba-cliente" DBA_SENHA="$SEGREDOS_DIR/dba-cliente/conta.senha" DBA_CNF="$SEGREDOS_DIR/dba-cliente/cliente.cnf"
 readonly DBA_AVISO_NOMES="$DB_DBA = DBA, .22; nao e $DB_ADMIN = Jenkins e seed, .20"
 
@@ -695,7 +698,7 @@ etapa "Rede $REDE_NOME"
 subnet_atual=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$REDE_NOME" 2>/dev/null || true)
 subnet_atual=${subnet_atual% }
 if [[ -z "$subnet_atual" ]] && ! docker network inspect "$REDE_NOME" >/dev/null 2>&1; then
-  # IPs dinamicos so em .128-.255: .2/.10/.20/.21/.22 ficam livres para os fixos.
+  # IPs dinamicos so em .128-.255: .2/.10-.13/.20/.21/.22 ficam livres para os fixos.
   docker network create --driver bridge --subnet "$REDE_DOCKER" --gateway "$REDE_PREFIXO.1" \
     --ip-range "$REDE_PREFIXO.128/25" --label rotaperfumes.rede=db "$REDE_NOME" >/dev/null
   info "Rede $REDE_NOME criada ($REDE_DOCKER; dinamicos em $REDE_PREFIXO.128/25)."
@@ -705,7 +708,7 @@ else
   info "Rede $REDE_NOME ja existe ($REDE_DOCKER)."
   faixa=$(docker network inspect -f '{{range .IPAM.Config}}{{.IPRange}}{{end}}' "$REDE_NOME" 2>/dev/null || true)
   [[ "$faixa" == "$REDE_PREFIXO.128/25" ]] \
-    || aviso "a rede $REDE_NOME nao tem --ip-range $REDE_PREFIXO.128/25 (atual: '${faixa:-nenhum}'): um container com IP dinamico pode ocupar $IP_API/$IP_ADMIN/$IP_BACKUP/$IP_DBA. Recrie a rede quando puder."
+    || aviso "a rede $REDE_NOME nao tem --ip-range $REDE_PREFIXO.128/25 (atual: '${faixa:-nenhum}'): um container com IP dinamico pode ocupar ${IP_APIS[*]}/$IP_ADMIN/$IP_BACKUP/$IP_DBA. Recrie a rede quando puder."
 fi
 info "IPs fixos: MariaDB $IP_DB, API $IP_API, admin/import $IP_ADMIN, backup $IP_BACKUP, DBA $IP_DBA."
 
@@ -914,7 +917,9 @@ done
 unset SENHAS_CONFERIR
 
 # Contas desejadas (user@host); o resto das contas do projeto sai (convergencia).
-DESEJADAS=("$DB_APP@$IP_API" "$DB_ADMIN@$IP_ADMIN" "$DB_BACKUP@$IP_BACKUP" "$DB_DBA@$IP_DBA")
+DESEJADAS=()
+for ip in "${IP_APIS[@]}"; do DESEJADAS+=("$DB_APP@$ip"); done
+DESEJADAS+=("$DB_ADMIN@$IP_ADMIN" "$DB_BACKUP@$IP_BACKUP" "$DB_DBA@$IP_DBA")
 
 # SQL pelo stdin (nunca no argv). As senhas sao [A-Za-z0-9]: sem escape.
 # ALTER USER a cada execucao: converge plugin (ed25519), senha e REQUIRE SSL.
@@ -922,12 +927,19 @@ DESEJADAS=("$DB_APP@$IP_API" "$DB_ADMIN@$IP_ADMIN" "$DB_BACKUP@$IP_BACKUP" "$DB_
 sql_contas() {
   cat <<EOF
 CREATE DATABASE IF NOT EXISTS \`$DB_NOME\` CHARACTER SET utf8mb4 COLLATE $COLLATION;
+EOF
+  local ip
+  for ip in "${IP_APIS[@]}"; do
+    cat <<EOF
 
--- API (rede $REDE_NOME, $IP_API): somente DML.
-CREATE USER IF NOT EXISTS '$DB_APP'@'$IP_API' IDENTIFIED VIA ed25519 USING PASSWORD('$SENHA_APP') REQUIRE SSL;
-ALTER USER '$DB_APP'@'$IP_API' IDENTIFIED VIA ed25519 USING PASSWORD('$SENHA_APP') REQUIRE SSL;
-REVOKE ALL PRIVILEGES, GRANT OPTION FROM '$DB_APP'@'$IP_API';
-GRANT SELECT, INSERT, UPDATE, DELETE ON \`$DB_NOME\`.* TO '$DB_APP'@'$IP_API';
+-- API (rede $REDE_NOME, $ip): somente DML.
+CREATE USER IF NOT EXISTS '$DB_APP'@'$ip' IDENTIFIED VIA ed25519 USING PASSWORD('$SENHA_APP') REQUIRE SSL;
+ALTER USER '$DB_APP'@'$ip' IDENTIFIED VIA ed25519 USING PASSWORD('$SENHA_APP') REQUIRE SSL;
+REVOKE ALL PRIVILEGES, GRANT OPTION FROM '$DB_APP'@'$ip';
+GRANT SELECT, INSERT, UPDATE, DELETE ON \`$DB_NOME\`.* TO '$DB_APP'@'$ip';
+EOF
+  done
+  cat <<EOF
 
 -- Import do Jenkins (credencial rotaperfumes-db-admin) e migracoes ($IP_ADMIN).
 CREATE USER IF NOT EXISTS '$DB_ADMIN'@'$IP_ADMIN' IDENTIFIED VIA ed25519 USING PASSWORD('$SENHA_ADMIN') REQUIRE SSL;

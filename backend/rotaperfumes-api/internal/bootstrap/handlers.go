@@ -68,13 +68,24 @@ func NovosHandlers(pool *sql.DB, cfg *config.Config, email identidadeapp.Enviado
 // NovosHandlersCom cria os handlers com os casos de uso de Identidade já
 // montados (produção: Montar; testes: captcha e publicador falsos).
 func NovosHandlersCom(pool *sql.DB, cfg *config.Config, identidade *identidadeapp.Casos) Handlers {
-	cat := NovoCatalogoHTTPCom(NovoCatalogo(pool, ArmazenamentoDoConfig(cfg)), cfg.CORSAllowedOrigins)
-	// ECOM-10: vitrine pública com limite por IP (vitrine + filtros somados).
-	cat.Produto.ComLimiteLoja(ratelimit.Nova(lojaMaxPorMinuto, time.Minute, time.Minute), cfg.TrustProxyHeaders)
-	// CACHE-01: cache Redis das áreas da loja (REDIS_URL vazio = desligado).
-	if c := NovoCache(cfg); c != nil {
-		cat.Produto.ComCache(c)
-		cat.ImagemPublica.ComCache(c)
+	return NovosHandlersDo(pool, cfg, identidade, ServicoTodos)
+}
+
+// NovosHandlersDo: fora do catálogo (ARQ-10) o Catálogo nasce sem imagens e
+// sem cache (rotas dele não são registradas; nada abre o volume nem o Redis).
+func NovosHandlersDo(pool *sql.DB, cfg *config.Config, identidade *identidadeapp.Casos, s Servico) Handlers {
+	var cat CatalogoHTTP
+	if s.temCatalogo() {
+		cat = NovoCatalogoHTTPCom(NovoCatalogo(pool, ArmazenamentoDoConfig(cfg)), cfg.CORSAllowedOrigins)
+		// ECOM-10: vitrine pública com limite por IP (vitrine + filtros somados).
+		cat.Produto.ComLimiteLoja(ratelimit.Nova(lojaMaxPorMinuto, time.Minute, time.Minute), cfg.TrustProxyHeaders)
+		// CACHE-01: cache Redis das áreas da loja (REDIS_URL vazio = desligado).
+		if c := NovoCache(cfg); c != nil {
+			cat.Produto.ComCache(c)
+			cat.ImagemPublica.ComCache(c)
+		}
+	} else {
+		cat = NovoCatalogoHTTPCom(NovoCatalogo(pool, nil), nil)
 	}
 	comercialCasos := NovoComercial(pool)
 	com := NovoComercialHTTP(comercialCasos)
@@ -85,7 +96,7 @@ func NovosHandlersCom(pool *sql.DB, cfg *config.Config, identidade *identidadeap
 		ratelimit.Nova(checkoutMaxIP, checkoutJanela, checkoutBloqueio), cfg.TrustProxyHeaders)
 	// ECOM-18: simulador de pagamento só em dev/qa.
 	vendas.Pedido.ComSimuladorPagamento(cfg.Ambiente.PermiteSimuladorPagamento())
-	if cfg.Ambiente.PermiteSimuladorPagamento() {
+	if s.temVendas() && cfg.Ambiente.PermiteSimuladorPagamento() {
 		log.Printf("[loja] AVISO: APP_ENV=%s: simulador de pagamento ligado (POST /api/loja/pagamentos/{id}/simular)", cfg.Ambiente)
 	}
 	ident := NovoIdentidadeHTTP(identidade, cfg)

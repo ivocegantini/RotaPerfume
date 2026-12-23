@@ -1,0 +1,181 @@
+# ARQ-10 (QA): as 4 APIs (catalogo, comercial, autenticacao, vendas) + frontend
+# atras de um unico Caddy (unica porta publicada: HTTPS_PORT -> 443).
+#
+#   cd deploy
+#   API_ENV_FILE=~/rotaperfumes-api.env TURNSTILE_SITE_KEY=... \
+#     docker compose -f docker-compose.qa.yml -p rotaperfumes up -d --build --remove-orphans
+#
+# Mesmo projeto "rotaperfumes" do docker-compose.yml: reaproveita os volumes
+# (produto_imagens, CA do Caddy) e o --remove-orphans tira o container "api"
+# do monolito. Voltar ao monolito: o mesmo comando com -f docker-compose.yml.
+# Rotas de cada API: bootstrap.BasesDoServico = deploy/Caddyfile.qa (teste confere).
+# Banco (DEPLOY-06): rede externa rotaperfumes-db; rotaperfumes_app aceita
+# .10 (autenticacao), .11 (catalogo), .12 (comercial), .13 (vendas):
+# rode antes "sudo bash deploy/mariadb-docker.sh" para criar as contas novas.
+
+name: rotaperfumes
+
+x-api: &api
+  env_file:
+    - ${API_ENV_FILE:-./api.env}
+  labels:
+    # SEC-29: mudou a CA, muda a label e o compose recria o container.
+    rotaperfumes.db-ca-sha256: ${DB_CA_SHA256:-}
+  environment: &api-env
+    DB_HOST: rotaperfumes-mariadb
+    DB_PORT: "3306"
+    DB_TLS_CA: /etc/rotaperfumes/db-ca.pem
+    DB_TLS_SERVER_NAME: rotaperfumes-mariadb
+  volumes:
+    - &db-ca
+      type: bind
+      source: ${DB_TLS_CA_HOST_PATH:-/etc/mysql/ssl/ca.pem}
+      target: /etc/rotaperfumes/db-ca.pem
+      read_only: true
+      bind:
+        create_host_path: false
+  read_only: true
+  tmpfs:
+    - /tmp:size=16m,mode=1777
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+  # Sem healthcheck (distroless): o Caddy expoe /api/health/<api>.
+  expose:
+    - "8080"
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+
+services:
+  api-autenticacao:
+    <<: *api
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        API: autenticacao
+    image: rotaperfumes-api-autenticacao:latest
+    networks:
+      default: {}
+      rotaperfumes-db:
+        ipv4_address: 172.30.42.10
+
+  api-catalogo:
+    <<: *api
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        API: catalogo
+    image: rotaperfumes-api-catalogo:latest
+    environment:
+      <<: *api-env
+      # IMG-01: so o catalogo grava/le as imagens de produto.
+      PRODUTO_IMAGENS_DIR: /data/produtos-imagens
+    volumes:
+      - produto_imagens:/data/produtos-imagens
+      - *db-ca
+    networks:
+      default: {}
+      rotaperfumes-db:
+        ipv4_address: 172.30.42.11
+
+  api-comercial:
+    <<: *api
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        API: comercial
+    image: rotaperfumes-api-comercial:latest
+    networks:
+      default: {}
+      rotaperfumes-db:
+        ipv4_address: 172.30.42.12
+
+  api-vendas:
+    <<: *api
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      args:
+        API: vendas
+    image: rotaperfumes-api-vendas:latest
+    networks:
+      default: {}
+      rotaperfumes-db:
+        ipv4_address: 172.30.42.13
+
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+      args:
+        # "/" = mesma origem: o frontend chama /api/... e o Caddy distribui.
+        NEXT_PUBLIC_API_URL: ${PUBLIC_URL:-/}
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+        NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+    image: rotaperfumes-frontend:latest
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    expose:
+      - "3000"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  caddy:
+    build:
+      context: .
+      dockerfile: Dockerfile.caddy
+      args:
+        CADDYFILE: Caddyfile.qa
+    image: rotaperfumes-caddy-qa:latest
+    depends_on:
+      - api-autenticacao
+      - api-catalogo
+      - api-comercial
+      - api-vendas
+      - frontend
+    ports:
+      - "${HTTPS_PORT:-8443}:443"
+    environment:
+      SITE_HOST: ${SITE_HOST:-ivo-inspiron-15-3530}
+      SITE_IP: ${SITE_IP:-192.168.168.106}
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+networks:
+  rotaperfumes-db:
+    external: true
+
+volumes:
+  caddy_data:
+  caddy_config:
+  produto_imagens:

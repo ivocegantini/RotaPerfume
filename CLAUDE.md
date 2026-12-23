@@ -85,6 +85,12 @@ Banco: **MariaDB 11.4 LTS** (somente MariaDB; em produção, o container `rotape
 - **TST-25** make test-integration recria e apaga o banco rotaperfumes_teste, nunca o DB_NAME.
 - **ENV-01** O `.env` (e `.env.example`, `.env.producao*`) fica em `backend/`, não na raiz. O Makefile lê `backend/.env`; os Go o acham subindo do cwd. `ENV_ARQUIVO` é relativo à raiz (ex.: `ENV_ARQUIVO=backend/.env.producao`).
 
+## APIs separadas (ARQ-10)
+
+- `backend/rotaperfumes-api/cmd/{catalogo,comercial,autenticacao,vendas}`: uma API por contexto, mesmo banco. Rotas por prefixo em `bootstrap.BasesDoServico`. `cmd/server` é o monólito (dev/`make dev-api`).
+- QA: `deploy/docker-compose.qa.yml` + `deploy/Caddyfile.qa` (Caddy = saída única). Conta `rotaperfumes_app` em .10-.13. Mudou um prefixo? Edite `BasesDoServico` e o `Caddyfile.qa` juntos (o teste confere).
+- **ARQ-11:** o Jenkins sobe o `docker-compose.qa.yml` (parâmetro `COMPOSE_ARQUIVO`; `docker-compose.yml` = monólito) e o smoke testa `/api/health/<api>`.
+
 ## Pagamento da loja (ECOM-18)
 
 - Pedido da loja nasce `Aguardando pagamento`; aprovado → `Em separação` + `Pago`; recusado → `Cancelado` + `Recusado`. `APP_ENV` (`dev`|`qa`|`producao`, ausente = producao): dev/qa ligam `POST /api/loja/pagamentos/{id}/simular` e o selo do rodapé. O servidor atual (Inspirion) é o **QA** (`APP_ENV=qa` no credential `rotaperfumes-api-env`).

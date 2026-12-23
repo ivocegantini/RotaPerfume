@@ -17,7 +17,12 @@ import (
 // checker (obrigatório) consulta ativo/role/corte no banco a cada request
 // protegido (SEC-06); nil dá panic na montagem.
 func HandlerHTTP(cfg *config.Config, checker httpx.ConsultaStatus, h Handlers) http.Handler {
-	return httpx.Chain(NovoRouter(cfg, checker, h).Mux(),
+	return HandlerHTTPDo(cfg, checker, h, ServicoTodos)
+}
+
+// HandlerHTTPDo é o HandlerHTTP só com as rotas da API s (ARQ-10).
+func HandlerHTTPDo(cfg *config.Config, checker httpx.ConsultaStatus, h Handlers, s Servico) http.Handler {
+	return httpx.Chain(NovoRouterDo(cfg, checker, h, s).Mux(),
 		httpx.CORS(cfg.CORSAllowedOrigins), // OPTIONS → 204 antes do mux (O3)
 		httpx.SecurityHeaders,
 	)
@@ -26,8 +31,14 @@ func HandlerHTTP(cfg *config.Config, checker httpx.ConsultaStatus, h Handlers) h
 // NovoRouter registra as 77 rotas da API com método e política obrigatórios.
 // Rotas() do router devolvido é a fonte da matriz ARQ-00.
 func NovoRouter(cfg *config.Config, checker httpx.ConsultaStatus, h Handlers) *httpx.Router {
+	return NovoRouterDo(cfg, checker, h, ServicoTodos)
+}
+
+// NovoRouterDo registra só as rotas da API s (ARQ-10); ServicoTodos = todas.
+// Toda API valida o JWT e consulta o status do usuário (SEC-06).
+func NovoRouterDo(cfg *config.Config, checker httpx.ConsultaStatus, h Handlers, s Servico) *httpx.Router {
 	r := httpx.NovoRouter(httpx.NovoAutenticador(identidadecrypto.NovoJWT(cfg), checker).ComCookieSeguro(cfg.CookieSecure))
-	for _, rt := range rotas(h) {
+	for _, rt := range RotasDoServico(s, rotas(h)) {
 		r.Handle(rt)
 	}
 	return r

@@ -48,7 +48,11 @@ type App struct {
 // Montar liga as dependências sobre o pool: e-mail (SMTP ou Noop), notifier
 // de alerta (SEC-09), handlers, checker de usuário (SEC-06) e a cadeia
 // Logging → CORS → SecurityHeaders → mux. Singletons por processo.
-func Montar(cfg *config.Config, pool *sql.DB) *App {
+func Montar(cfg *config.Config, pool *sql.DB) *App { return MontarDo(cfg, pool, ServicoTodos) }
+
+// MontarDo monta só o que a API s usa (ARQ-10): rotas filtradas; imagens e
+// cache só no catálogo.
+func MontarDo(cfg *config.Config, pool *sql.DB, s Servico) *App {
 	email := NovoEmail(cfg)
 	notifier := NovoNotificadorAlerta(pool, email, cfg.SecurityAlertEmails)
 	log.Printf("[server] alertas de segurança: admins=%d", len(cfg.SecurityAlertEmails))
@@ -59,9 +63,9 @@ func Montar(cfg *config.Config, pool *sql.DB) *App {
 		Publicador: identidadeapp.NovoPublicadorLocal(assinanteAlerta(notifier)),
 		Email:      email,
 	})
-	hs := NovosHandlersCom(pool, cfg, identidade)
+	hs := NovosHandlersDo(pool, cfg, identidade, s)
 	// SEC-06: o checker é o próprio caso de uso (consulta o banco a cada request).
-	return &App{Handler: httpx.Chain(HandlerHTTP(cfg, identidade, hs), httpx.Logging), Identidade: identidade, Notificador: notifier,
+	return &App{Handler: httpx.Chain(HandlerHTTPDo(cfg, identidade, hs, s), httpx.Logging), Identidade: identidade, Notificador: notifier,
 		Vendas: NovoVendas(pool, NovoComercial(pool).Escopo())}
 }
 
@@ -70,15 +74,25 @@ func Montar(cfg *config.Config, pool *sql.DB) *App {
 // e no SIGINT/SIGTERM faz o shutdown na ordem F-04/I-10: servidor (10 s) →
 // tarefas de fundo (até 10 s) → alertas de segurança em andamento (até
 // 10 s, NB-6) → pool.
-func Run(cfg *config.Config) {
+func Run(cfg *config.Config) { RunServico(cfg, ServicoTodos) }
+
+// RunServico é o Run de uma API (ARQ-10): a limpeza de refresh tokens roda só
+// na autenticacao e a expiração da loja só em vendas (uma vez cada).
+func RunServico(cfg *config.Config, s Servico) {
 	pool := abrirBanco(cfg)
 
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	defer bgCancel()
-	app := Montar(cfg, pool)
-	limpezaDone := identidadeapp.IniciarLimpezaPeriodica(bgCtx, app.Identidade, cfg.RefreshCleanupInterval)
-	// ECOM-19: cancela pedidos da loja com pagamento vencido.
-	expiracaoDone := vendasapp.IniciarExpiracaoPeriodica(bgCtx, app.Vendas, cfg.LojaExpiracaoInterval)
+	app := MontarDo(cfg, pool, s)
+	limpezaDone, expiracaoDone := fechado(), fechado()
+	if s.temAutenticacao() {
+		limpezaDone = identidadeapp.IniciarLimpezaPeriodica(bgCtx, app.Identidade, cfg.RefreshCleanupInterval)
+	}
+	if s.temVendas() {
+		// ECOM-19: cancela pedidos da loja com pagamento vencido.
+		expiracaoDone = vendasapp.IniciarExpiracaoPeriodica(bgCtx, app.Vendas, cfg.LojaExpiracaoInterval)
+	}
+	log.Printf("[server] serviço=%s", s.Nome())
 
 	srv := NovoServidor(app.Handler)
 	go func() {
@@ -128,6 +142,13 @@ func abrirBanco(cfg *config.Config) *sql.DB {
 	}
 	log.Printf("[server] db ping OK")
 	return pool
+}
+
+// fechado: canal já encerrado (tarefa de fundo que a API não roda).
+func fechado() <-chan struct{} {
+	c := make(chan struct{})
+	close(c)
+	return c
 }
 
 func esperarSinalDeParada() {

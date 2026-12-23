@@ -7,7 +7,7 @@
 
 | Arquivo | Descrição |
 |---------|-----------|
-| `collection.json` | Collection Postman v2.1 ("RotaPerfumes API — Autenticação"), com testes JS por request |
+| `collection.json` | Collection Postman v2.1 ("RotaPerfumes API"), com testes JS por request |
 | `README.md` | Este manual |
 
 Não há arquivo de environment no repositório: as variáveis ficam na própria collection.

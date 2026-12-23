@@ -67,6 +67,13 @@ Constantes do `environment`: `DB_TLS_CA_HOST_PATH=/etc/mysql/ssl/ca.pem`, `DB_RE
 | `rotaperfumes-api-env` | Secret file | `.env` da API (modelo `deploy/api.env.example`), `DB_USUARIO=rotaperfumes_app` + `rotaperfumes_app.senha` |
 | `rotaperfumes-db-admin` | Username with password | `rotaperfumes_admin` + `rotaperfumes_admin.senha` (estágios `CA do banco` e `Migracoes`) |
 
+### 1.1 QA com 4 APIs (ARQ-10)
+
+- `deploy/docker-compose.qa.yml`: `api-autenticacao` (.10), `api-catalogo` (.11, único com o volume de imagens), `api-comercial` (.12) e `api-vendas` (.13) + frontend, atrás do Caddy (`deploy/Caddyfile.qa`), que é a única saída (8443). Prefixos de cada API: `bootstrap.BasesDoServico`. Health: `/api/health` e `/api/health/<api>`.
+- Antes do 1º uso: `sudo bash deploy/mariadb-docker.sh` (cria `rotaperfumes_app` em .11-.13). Subir: `cd deploy && API_ENV_FILE=~/rotaperfumes-api.env TURNSTILE_SITE_KEY=... docker compose -f docker-compose.qa.yml -p rotaperfumes up -d --build --remove-orphans`.
+- Mesmo projeto e volumes do monólito: o `--remove-orphans` troca um pelo outro.
+- **ARQ-11:** o Jenkins usa o parâmetro `COMPOSE_ARQUIVO` (padrão `docker-compose.qa.yml`; `docker-compose.yml` volta ao monólito). O smoke confere `/api/health/<api>` das 4 APIs. Rode o `sudo bash deploy/mariadb-docker.sh` **antes** do 1º build com o QA.
+
 ## 2. Pré-requisitos no servidor
 
 1. Docker Engine com `docker compose` **≥ 2.17** (`docker compose version`).
@@ -217,7 +224,7 @@ No servidor, em `/var/lib/jenkins/workspace/rotaperfumes-deploy/deploy`, sempre 
 | Ação | Comando |
 |---|---|
 | Status | `API_ENV_FILE=/dev/null docker compose -p rotaperfumes ps` |
-| Logs | `API_ENV_FILE=/dev/null docker compose -p rotaperfumes logs -f --tail 100 [api]` |
+| Logs | `API_ENV_FILE=/dev/null docker compose -f docker-compose.qa.yml -p rotaperfumes logs -f --tail 100 [api-vendas]` (monólito: `-f docker-compose.yml ... [api]`) |
 | Logs do banco | `docker logs -f --tail 200 rotaperfumes-mariadb` |
 | Parar / religar | `API_ENV_FILE=/dev/null docker compose -p rotaperfumes stop` / `start` |
 | Remover (mantém a CA) | `API_ENV_FILE=/dev/null docker compose -p rotaperfumes down` |

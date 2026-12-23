@@ -1,0 +1,142 @@
+# ARQ-10 (QA): proxy reverso unico das 4 APIs (catalogo, comercial,
+# autenticacao, vendas) + frontend; usado pelo deploy/docker-compose.qa.yml.
+# Fora o bloco (rotas), igual ao deploy/Caddyfile (monolito).
+#
+# - HTTPS com CA interna do Caddy (tls internal): o navegador mostra aviso de
+#   certificado ate a raiz da CA ser instalada nos clientes. A raiz fica no
+#   volume caddy_data: /data/caddy/pki/authorities/local/root.crt
+# - Certificados para localhost, 127.0.0.1, {$SITE_HOST} e {$SITE_IP}.
+#   Navegadores nao mandam SNI para IP, por isso default_sni aponta para o IP.
+# - Qualquer outro Host (ex.: dominio publico do Cloudflare Tunnel) cai no
+#   site curinga "https://" com as mesmas rotas. O cloudflared roda no
+#   servidor e aponta para a porta ${HTTPS_PORT} (noTLSVerify, CA interna).
+# - As rotas da API ja comecam com /api/... -> "handle" (SEM strip do prefixo).
+# - Dentro do container o Caddy escuta 443; o host publica ${HTTPS_PORT}:443.
+#   O matcher de host ignora a porta do header Host, entao host:8443 casa.
+{
+	default_sni {$SITE_IP}
+	skip_install_trust
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+		# Conexoes vindas do proprio servidor: pelo IP da LAN ({$SITE_IP}, como o
+		# cloudflared acessa hoje) ou pelo gateway da rede docker (172.16.0.0/12,
+		# quando a origem e localhost). So delas o Caddy aceita o
+		# CF-Connecting-IP (IP real do visitante, sempre sobrescrito pela
+		# Cloudflare). Os demais clientes da LAN tem outro IP e nao podem forjar.
+		trusted_proxies static {$SITE_IP} 172.16.0.0/12 127.0.0.0/8
+		client_ip_headers CF-Connecting-IP
+	}
+}
+
+(rotas) {
+	encode gzip zstd
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	# ARQ-10: 4 APIs atras da mesma origem. Prefixos = bootstrap.BasesDoServico
+	# (teste confere). Base exata + "/*" (nunca "base*": /api/produtosX nao casa).
+	# /api/health = autenticacao; /api/health/<api> = healthcheck de cada uma.
+	handle /api/health {
+		rewrite * /health
+		reverse_proxy api-autenticacao:8080
+	}
+	handle /api/health/catalogo {
+		rewrite * /health
+		reverse_proxy api-catalogo:8080
+	}
+	handle /api/health/comercial {
+		rewrite * /health
+		reverse_proxy api-comercial:8080
+	}
+	handle /api/health/autenticacao {
+		rewrite * /health
+		reverse_proxy api-autenticacao:8080
+	}
+	handle /api/health/vendas {
+		rewrite * /health
+		reverse_proxy api-vendas:8080
+	}
+
+	# X-Forwarded-For = {client_ip} (IP do cliente, ou CF-Connecting-IP vindo do
+	# host): a API le o valor mais a direita com TRUST_PROXY_HEADERS=true. X-Real-IP
+	# vindo do cliente e removido.
+	@catalogo path /api/produtos /api/produtos/* /api/loja/produtos /api/loja/produtos/* /api/loja/filtros /api/loja/filtros/* /api/public/produtos/imagens /api/public/produtos/imagens/* /api/estoque /api/estoque/*
+	handle @catalogo {
+		reverse_proxy api-catalogo:8080 {
+			header_up X-Forwarded-For {client_ip}
+			header_up -X-Real-IP
+		}
+	}
+
+	@comercial path /api/vendedores /api/vendedores/* /api/clientes /api/clientes/* /api/oportunidades /api/oportunidades/* /api/visitas /api/visitas/*
+	handle @comercial {
+		reverse_proxy api-comercial:8080 {
+			header_up X-Forwarded-For {client_ip}
+			header_up -X-Real-IP
+		}
+	}
+
+	@autenticacao path /api/auth /api/auth/* /api/usuarios /api/usuarios/* /api/admin /api/admin/* /api/senha-historico /api/senha-historico/* /api/ambiente /api/ambiente/*
+	handle @autenticacao {
+		reverse_proxy api-autenticacao:8080 {
+			header_up X-Forwarded-For {client_ip}
+			header_up -X-Real-IP
+		}
+	}
+
+	@vendas path /api/pedidos /api/pedidos/* /api/pagamentos /api/pagamentos/* /api/loja/minhas-compras /api/loja/minhas-compras/* /api/loja/checkout /api/loja/checkout/* /api/loja/pagamentos /api/loja/pagamentos/* /api/dashboard /api/dashboard/*
+	handle @vendas {
+		reverse_proxy api-vendas:8080 {
+			header_up X-Forwarded-For {client_ip}
+			header_up -X-Real-IP
+		}
+	}
+
+	# Rota /api sem dono: 404 da autenticacao (mesma resposta JSON da API).
+	# Exclui o health: todos os handle de /api sao disjuntos (ordem nao importa).
+	@api_resto {
+		path /api/*
+		not path /api/health /api/health/*
+	}
+	handle @api_resto {
+		reverse_proxy api-autenticacao:8080 {
+			header_up X-Forwarded-For {client_ip}
+			header_up -X-Real-IP
+		}
+	}
+
+	handle {
+		reverse_proxy frontend:3000 {
+			header_up X-Forwarded-For {client_ip}
+			header_up -X-Real-IP
+		}
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
+
+https://localhost, https://127.0.0.1, https://{$SITE_HOST}, https://{$SITE_IP} {
+	tls internal
+	import rotas
+}
+
+# Certificado publico (Let's Encrypt, ACME) para o servidor de e-mail usar
+# no SMTP. Nao ha site real: so um placeholder. O Caddy salva o certificado no
+# volume caddy_data, em
+# /data/caddy/certificates/acme-v02.api.letsencrypt.org-directory/mail.rotaperfumes.com.br/
+mail.rotaperfumes.com.br {
+	respond "Mail server certificate placeholder"
+}
+
+https:// {
+	tls internal
+	import rotas
+}

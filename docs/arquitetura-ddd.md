@@ -26,6 +26,11 @@ Regras herdadas que valem sempre:
 
 ---
 
+### 1.1 Quatro APIs (ARQ-10)
+
+`cmd/{catalogo,comercial,autenticacao,vendas}` sobem o mesmo `bootstrap` só com as rotas da API (`bootstrap.BasesDoServico`; dashboard em vendas). O `cmd/server` (monólito) segue para dev e para o deploy atual.
+Todas usam o mesmo banco e validam o JWT + status do usuário (SEC-06). Os jobs rodam uma vez cada: limpeza de tokens na autenticacao, expiração da loja em vendas.
+
 ## 2. Estrutura
 
 ```
