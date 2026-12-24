@@ -50,6 +50,9 @@ pipeline {
 
     environment {
         COMPOSE_PROJECT_NAME = 'rotaperfumes'
+        // ARQ-11: no 1o build apos criar o parametro o job ainda nao o conhece e a
+        // variavel chega indefinida ao sh ("unbound variable"); aqui vale o padrao.
+        COMPOSE_ARQUIVO      = "${params.COMPOSE_ARQUIVO ?: 'docker-compose.qa.yml'}"
         // SEC-31: imagens fixadas por digest (indice multi-arch) - a tag sozinha
         // pode ser republicada. Como atualizar:
         //   docker buildx imagetools inspect mariadb:11.4 --format '{{.Manifest.Digest}}'

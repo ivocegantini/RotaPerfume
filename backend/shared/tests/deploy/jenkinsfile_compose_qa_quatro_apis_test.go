@@ -13,6 +13,8 @@ import (
 
 func TestARQ11_Jenkinsfile_ComposeQAComAsQuatroAPIs(t *testing.T) {
 	jf := lerRaiz(t, "Jenkinsfile")
+	// 1o build apos criar o parametro: sem o padrao no environment, "unbound variable".
+	assert.Contains(t, jf, `COMPOSE_ARQUIVO      = "${params.COMPOSE_ARQUIVO ?: 'docker-compose.qa.yml'}"`)
 	assert.Contains(t, jf, "choice(name: 'COMPOSE_ARQUIVO', choices: ['docker-compose.qa.yml', 'docker-compose.yml']",
 		"o 1º da lista é o padrão do pollSCM")
 
