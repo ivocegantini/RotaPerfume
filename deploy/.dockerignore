@@ -1,4 +1,5 @@
-# Contexto de build da imagem do Caddy (deploy/): so o Caddyfile e o Dockerfile.caddy interessam.
+# Contexto de build da imagem do Caddy (deploy/): so os Caddyfiles (monolito e QA) e o Dockerfile.caddy interessam.
 *
 !Caddyfile
+!Caddyfile.qa
 !Dockerfile.caddy
